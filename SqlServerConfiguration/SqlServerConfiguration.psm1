@@ -708,6 +708,165 @@ function Get-KeyContainerPath {
 	}
 }
 
+function New-RandomPassword {
+	<#
+	.SYNOPSIS
+	Generates a random password.
+	.DESCRIPTION
+	Generates a random password with a random length.
+	.PARAMETER MinLength
+	Minimum password length to generate.
+	.PARAMETER MaxLength
+	Maximum password length to generate.
+	.PARAMETER ExcludeCharacter
+	Characters to exclude from password.
+	.PARAMETER NumberOfPasswords
+	Number of passwords to generate.
+	.PARAMETER AlphaNumericOnly
+	Include alpha-numeric characters only.
+	.EXAMPLE
+	New-RandomPassword.ps1
+
+	Generates a random password with the a random length between default minimum and maximum lengths.
+	.EXAMPLE
+	New-RandomPassword.ps1 -NumberOfPasswords 5
+
+	Generate 5 random passwords with the a random length between default minimum and maximum lengths.
+	.EXAMPLE
+	New-RandomPassword.ps1 -MinLength 20 -MaxLength 30
+
+	Generates a random password with the a random length between 20 and 30 characters.
+	.NOTES
+		0-31	non-printable characters
+		32		space
+		33-47	punctuation and symbols
+		48-57	numbers
+		58-64	punctuation and symbols
+		65-90	UCase Letters
+		91-96	punctuation and symbols
+		97-122	LCase letters
+		123-126	punctuation and symbols
+		127		del
+	.LINK
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $true,
+		ConfirmImpact = 'Low'
+	)]
+
+	[OutputType([PsCustomObject])]
+
+	param (
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[ValidateRange(16, 128)]
+		[int]$MinLength = 32,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[ValidateRange(16, 128)]
+		[int]$MaxLength = 128,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[char[]]$ExcludeCharacter = @("'"),
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[ValidateRange(1, 100)]
+		[int]$NumberOfPasswords = 1,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[switch]$AlphaNumericOnly
+	)
+
+	begin {
+		try {
+			if ($MinLength -gt $MaxLength) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[Exception]::New('MinLength must be less than or equal the MaxLength.'),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidArgument,
+					$null
+				)
+			}
+		}
+		catch {
+			throw $_
+		}
+
+		$CharacterSet = [System.Collections.Generic.List[char]]::New()
+
+		For ($a = 33; $a -le 126; $a++) {
+			if ([char]$a -in $ExcludeCharacter) {
+				Continue
+			}
+
+			if ($AlphaNumericOnly) {
+				if ([char]::IsPunctuation($a) -or [char]::IsSymbol($a)) {
+					Continue
+				}
+			}
+
+			$CharacterSet.Add($a)
+		}
+
+		$RegExPattern = "(?-i)(?=.{$MinLength,$MaxLength})((?=.*\d)(?=.*[a-z])(?=.*[A-Z])|(?=.*\d)(?=.*[a-zA-Z])(?=.*[^a-zA-Z0-9])|(?=.*[a-z])(?=.*[A-Z])(?=.*[^a-zA-Z0-9])).*"
+	}
+
+	process {
+		for ($i = 0; $i -lt $NumberOfPasswords; $i++) {
+			if ($MinLength -eq $MaxLength) {
+				$PasswordLength = $MaxLength
+			} else {
+				$PasswordLength = Get-Random -Minimum $MinLength -Maximum $MaxLength
+			}
+
+			Do {
+				$RandomList = [System.Collections.Generic.List[char]]::New()
+
+				for ($j = 0; $j -lt $PasswordLength; $j++) {
+					$RandomList.Add($($CharacterSet | Get-Random))
+				}
+
+				$RandomPassword = [string]::Concat($RandomList)
+			} until ($RandomPassword -match $RegExPattern)
+
+			$Output = [PsCustomObject][Ordered]@{
+				'Password' = $RandomPassword
+				'Length' = $RandomPassword.Length
+			}
+
+			if ($PSCmdlet.ShouldProcess('password', 'Create password')) {
+				$Output
+			}
+		}
+	}
+
+	end {
+	}
+}
+
 function Restart-RemoteService {
 	<#
 	.SYNOPSIS
@@ -1459,6 +1618,288 @@ function Add-SqlServerStartupParameter {
 
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				Disconnect-SmoServer -SmoServerObject $SmoServerObject
+			}
+		}
+	}
+
+	end {
+	}
+}
+
+function Copy-DatabaseCertificate {
+	<#
+	.EXTERNALHELP
+	SqlServerTools-Help.xml
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $true,
+		ConfirmImpact = 'Low',
+		DefaultParameterSetName = 'SourceDatabaseName_TargetDatabaseName'
+	)]
+
+	[OutputType([void])]
+
+	param (
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseName'
+		)]
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseObject'
+		)]
+		[ValidateLength(1, 128)]
+		[string]$SourceServerInstance,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseName'
+		)]
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseObject'
+		)]
+		[ValidateLength(1, 128)]
+		[string]$SourceDatabaseName,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseObject_TargetDatabaseName'
+		)]
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseObject_TargetDatabaseObject'
+		)]
+		[Microsoft.SqlServer.Management.Smo.Database]$SourceDatabaseObject,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseName'
+		)]
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseObject_TargetDatabaseName'
+		)]
+		[ValidateLength(1, 128)]
+		[string]$TargetServerInstance,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseName'
+		)]
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseObject_TargetDatabaseName'
+		)]
+		[ValidateLength(1, 128)]
+		[string]$TargetDatabaseName,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseName_TargetDatabaseObject'
+		)]
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SourceDatabaseObject_TargetDatabaseObject'
+		)]
+		[Microsoft.SqlServer.Management.Smo.Database]$TargetDatabaseObject,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[ValidateLength(1, 128)]
+		[string]$CertificateName,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[Alias('DecryptionPassword')]
+		[SecureString]$PrivateKeyDecryptionPassword
+	)
+
+	begin {
+		Try {
+			$SourceDatabaseNameParameterSets = @('SourceDatabaseName_TargetDatabaseName', 'SourceDatabaseName_TargetDatabaseObject')
+			$TargetDatabaseNameParameterSets = @('SourceDatabaseName_TargetDatabaseName', 'SourceDatabaseObject_TargetDatabaseName')
+
+			if ($PSCmdlet.ParameterSetName -in $SourceDatabaseNameParameterSets) {
+				$DatabaseObjectParameters = @{
+					'ServerInstance' = $SourceServerInstance
+					'DatabaseName' = $SourceDatabaseName
+				}
+
+				$SourceDatabaseObject = Get-SmoDatabaseObject @DatabaseObjectParameters
+			}
+
+			if ($SourceDatabaseObject.Parent.ConnectionContext.SqlConnectionObject.State -ne 'Open') {
+				$SourceDatabaseObject.Parent.ConnectionContext.SqlConnectionObject.Open()
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $TargetDatabaseNameParameterSets) {
+				$DatabaseObjectParameters = @{
+					'ServerInstance' = $TargetServerInstance
+					'DatabaseName' = $TargetDatabaseName
+				}
+
+				$TargetDatabaseObject = Get-SmoDatabaseObject @DatabaseObjectParameters
+			}
+
+			if ($TargetDatabaseObject.Parent.ConnectionContext.SqlConnectionObject.State -ne 'Open') {
+				$TargetDatabaseObject.Parent.ConnectionContext.SqlConnectionObject.Open()
+			}
+		}
+		Catch {
+			if ($PSCmdlet.ParameterSetName -in $SourceDatabaseNameParameterSets) {
+				if (Test-Path -Path Variable:\DatabaseObject) {
+					if ($DatabaseObject -is [Microsoft.SqlServer.Management.Smo.Database]) {
+						Disconnect-SmoServer -SmoServerObject $DatabaseObject.Parent
+					}
+				}
+			}
+
+			throw $_
+		}
+
+		$QueryFormatString = 'SELECT
+			@Certificate = CONVERT(varchar(max), CERTENCODED(certificate_id), 1)
+		,	@PrivateKey = CONVERT(varchar(max), CERTPRIVATEKEY(certificate_id, @EncryptionPassword{1}), 1)
+		FROM sys.certificates
+		WHERE certificate_id = {0};'
+
+		$CreateCertificateFormatString = 'CREATE CERTIFICATE [{0}]
+		FROM BINARY = {1}
+		WITH PRIVATE KEY (
+			BINARY = {2},
+			DECRYPTION BY PASSWORD = N''{3}''{4}
+		);'
+
+		$EncryptionFormatString = "`r`n`t`t`tENCRYPTION BY PASSWORD = '{0}'"
+	}
+
+	process {
+		try {
+			$RandomPassword = $(New-RandomPassword -MinLength 128 -AlphaNumericOnly).Password
+
+			#Region Get certificate from source database
+			$DatabaseCertificate = $SourceDatabaseObject.Certificates[$CertificateName]
+
+			if ($null -eq $DatabaseCertificate) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[Exception]::New('Certificate not found.'),
+					'1',
+					[System.Management.Automation.ErrorCategory]::ObjectNotFound,
+					$CertificateName
+				)
+			}
+
+			$SqlParameterList = [System.Collections.Generic.List[Microsoft.Data.SqlClient.SqlParameter]]::New()
+
+			$SqlParameter = [Microsoft.Data.SqlClient.SqlParameter]::New('@EncryptionPassword', [System.Data.SqlDbType]::NVarChar, 128)
+			$SqlParameter.Direction = [System.Data.ParameterDirection]::Input
+			$SqlParameter.Value = $RandomPassword
+
+			$SqlParameterList.Add($SqlParameter)
+
+			$SqlParameter = [Microsoft.Data.SqlClient.SqlParameter]::New('@Certificate', [System.Data.SqlDbType]::VarChar, -1)
+			$SqlParameter.Direction = [System.Data.ParameterDirection]::Output
+
+			$SqlParameterList.Add($SqlParameter)
+
+			$SqlParameter = [Microsoft.Data.SqlClient.SqlParameter]::New('@PrivateKey', [System.Data.SqlDbType]::VarChar, -1)
+			$SqlParameter.Direction = [System.Data.ParameterDirection]::Output
+
+			$SqlParameterList.Add($SqlParameter)
+
+			$OutSqlParameterList = [System.Collections.Generic.List[Microsoft.Data.SqlClient.SqlParameter]]::New()
+
+			if ($PSBoundParameters.ContainsKey('PrivateKeyDecryptionPassword')) {
+				$SqlParameter = [Microsoft.Data.SqlClient.SqlParameter]::New('@DecryptionPassword', [System.Data.SqlDbType]::VarChar, 128)
+				$SqlParameter.Direction = [System.Data.ParameterDirection]::Output
+
+				$SqlParameterList.Add($SqlParameter)
+
+				$Query = [string]::Format($QueryFormatString, $DatabaseCertificate.ID, ', @DecryptionPassword')
+			} else {
+				$Query = [string]::Format($QueryFormatString, $DatabaseCertificate.ID, '')
+			}
+
+			$SqlClientDataSetParameters = @{
+				'SqlConnection' = $SourceDatabaseObject.Parent.ConnectionContext.SqlConnectionObject
+				'DatabaseName' = $SourceDatabaseObject.Name
+				'SqlCommandText' = $Query
+				'SqlParameter' = $SqlParameterList
+				'OutSqlParameter' = $OutSqlParameterList
+			}
+
+			[void]$(Get-SqlClientDataSet @SqlClientDataSetParameters)
+
+			$Certificate = $OutSqlParameterList.Where({$_.ParameterName -eq '@Certificate'}).Value
+			$PrivateKey = $OutSqlParameterList.Where({$_.ParameterName -eq '@PrivateKey'}).Value
+			#EndRegion
+
+			#Region Create certificate in destination database
+			if ($PSBoundParameters.ContainsKey('PrivateKeyDecryptionPassword')) {
+				$EncryptionClause = [string]::Format($EncryptionFormatString, [System.Runtime.InteropServices.Marshal]::PtrToStringAuto([System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($PrivateKeyDecryptionPassword)))
+			} else {
+				$EncryptionClause = ''
+			}
+
+			$Query = [string]::Format($CreateCertificateFormatString, $CertificateName, $Certificate, $PrivateKey, $RandomPassword, $EncryptionClause)
+
+			$SqlClientDataSetParameters = @{
+				'SqlConnection' = $TargetDatabaseObject.Parent.ConnectionContext.SqlConnectionObject
+				'DatabaseName' = $TargetDatabaseObject.Name
+				'SqlCommandText' = $Query
+				'OutputAs' = 'None'
+			}
+
+			if ($PSCmdlet.ShouldProcess($TargetDatabaseObject.Name, 'Copy Certificate to target')) {
+				[void]$(Get-SqlClientDataSet @SqlClientDataSetParameters)
+			}
+			#EndRegion
+		}
+		catch {
+			throw $_
+		}
+		finally {
+			if ($PSCmdlet.ParameterSetName -in $SourceDatabaseNameParameterSets) {
+				Disconnect-SmoServer -SmoServerObject $SourceDatabaseObject.Parent
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $TargetDatabaseNameParameterSets) {
+				Disconnect-SmoServer -SmoServerObject $TargetDatabaseObject.Parent
 			}
 		}
 	}
@@ -5012,8 +5453,8 @@ function Connect-SmoWmiManagedComputer {
 # SIG # Begin signature block
 # MIInywYJKoZIhvcNAQcCoIInvDCCJ7gCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCC98qrc5lTGAmDo
-# P/HBElr+udAYC49nxooJteLcNu08zKCCINswggWNMIIEdaADAgECAhAOmxiO+dAt
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCC804HJ+J9jwba8
+# 0ZPEvkVCunwX1Cuq5WD5EA0WeDjeBqCCINswggWNMIIEdaADAgECAhAOmxiO+dAt
 # 5+/bUOIIQBhaMA0GCSqGSIb3DQEBDAUAMGUxCzAJBgNVBAYTAlVTMRUwEwYDVQQK
 # EwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5jb20xJDAiBgNV
 # BAMTG0RpZ2lDZXJ0IEFzc3VyZWQgSUQgUm9vdCBDQTAeFw0yMjA4MDEwMDAwMDBa
@@ -5193,34 +5634,34 @@ function Connect-SmoWmiManagedComputer {
 # Uy5BLjEkMCIGA1UEAxMbQ2VydHVtIENvZGUgU2lnbmluZyAyMDIxIENBAhBDuzRB
 # nypScc4/rofK9qMeMA0GCWCGSAFlAwQCAQUAoIGEMBgGCisGAQQBgjcCAQwxCjAI
 # oAKAAKECgAAwGQYJKoZIhvcNAQkDMQwGCisGAQQBgjcCAQQwHAYKKwYBBAGCNwIB
-# CzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIEICPz7PrswQvPrNzSELUb
-# 3TyuaEjMtOHbph6spsxf5+p1MA0GCSqGSIb3DQEBAQUABIICAERb4hE/K/DR+EkP
-# 2sDqQkhpn+Xu7twinQWTSBkw/mlWOBKzhw+9lxV/KvlJLFJfh1bTTA0fOAxfTv8e
-# PlNIzh/c7u5jkRBGrdfxaK3Pe3OewYrJ8cvA2Gg0Br3JJJdc4F1Rw8QBPYn6LjA2
-# mPOcQpoNsCXrKP2Xxr9PVgfPnNeVXzM1aoM1gbe9KYeEkdLRyW4kaH/gqbgRVtmH
-# 6+yaOtP+qp0PGmqlmDOCIejgygCmEgOQXn5iwy9WQqrNe/JQ0f0Gt88cAa2DtTzF
-# 5r+oU4d/QL9oOiArQZ5BCRl4J+UI6s18jZoAeBnUeOx2hR/K2W7iGvLgLNucO4mv
-# sJQG2YwjmUTVwQlR5yAtkRBwc8YShmLNiszeylKandOce70glqbnnpc/T508YL+4
-# pywelVmw0TQPCSvXt/WxS15WbhUA82K/MKTQzg/pBatE9Z91IvwoI2Egi1LFgA38
-# e03gYXASJyPMsJzw64SpA70rMSIzCq4gskBk/KmZV+Cu3zoZtmTIi9eduFN8jdBH
-# lfl09v0PdpxNBdfdrhe+NwYOMxMqbREdBPW5AIQFNTc8thvq3Nxxo9jCSGieSWHa
-# SG3dH2JLI1rtHZumBHZbSoPqSb/ugYJIXFzRZ9DW2PrKVXgibTbrsIaufayi8E+x
-# mMzQLmN6UKAy/RCWJN70clSD58kqoYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMP
+# CzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIEIOzFFV5bzSsHKlgptnDu
+# W/uCsi3MZb2EKnrlvgZwmgC2MA0GCSqGSIb3DQEBAQUABIICAEAORGmMye+sMlQ5
+# s22sRKL0zGbeKaPr+ZKaSpjhwoOOugBtWtzxJFkaVB9YBKuQEHF7AKI8uX4/qBqr
+# Ii4LxfeFI1WmJ12pf5Ph4ZQ1D/aH0YT+QKLeU7k3u6Qp//OVHWvtux1FVLn4sSgZ
+# pOLmLfiaUASIb8HTlrqqUBluymKekjJUf603sUhJX7WTsoL7jOhC4eQmqRK44Jmw
+# iJFTas+R/eh8qGRw161ioGMllsnuNLFuzZZUE+5QxDYxzzlSkvvPha6w3WbACLLp
+# j+dSIPPO7WKkrcMnQALXL3YYIiAUHm0u8wMvjzdsYVlHOL7a0i2n7nSWz6BQTHzY
+# 1LWUjwnrzWtNQJnxGFhuCsmO9huVkCHZ3uHgDIR/X+sJayRzltrEvoLd3QOWCVze
+# XyKVtOBeIU64BxDY60bKhpNAxgyQtfLT30rDnMjRQI4cC9QmOa/T8nMrzYCqKxUi
+# lDyuv37YlYO5s/TsmJnt4zaDE8t1u6AFpRa2RrUzVkVF/Y3A2cAGA4KxRm5pNzG5
+# eMJ6HhVeBYknBwa3yJb2NHkV9DtLE7AW4Meh2aWQn3fOy9NMWMco8jK8SNch+Oi7
+# 3DGxXu+cc3460M/DLaQ5NH53KXLkhwRN8ssOMZczaC5u8s2tCxMhl6MkHdyQTzOy
+# 23SMXIlPTWJh1FUAOX982x8QQiS8oYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMP
 # AgEBMH0waTELMAkGA1UEBhMCVVMxFzAVBgNVBAoTDkRpZ2lDZXJ0LCBJbmMuMUEw
 # PwYDVQQDEzhEaWdpQ2VydCBUcnVzdGVkIEc0IFRpbWVTdGFtcGluZyBSU0E0MDk2
 # IFNIQTI1NiAyMDI1IENBMQIQCE/cM09+RU7bww+P+ZIYNTANBglghkgBZQMEAgEF
 # AKBpMBgGCSqGSIb3DQEJAzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2
-# MTAzMTE2MjgwMVowLwYJKoZIhvcNAQkEMSIEINB//Xk+2Wm1Rp7YpsBQBTDQtqRE
-# DI5GLuH7Pb5S2r4EMA0GCSqGSIb3DQEBAQUABIICAIR67SB+f9/64bku3duA17Lo
-# MiYq1i/NvsqwBVEu51vy6qRTZC048d8fh2EzS5esphzqKDdoZEvGFFbmQZVaRVkD
-# WdqFcae9gMBPVavJsByUD3xi7K7v97tsrVzjqCYdwd6TjcXKo2IIkc/sARIy+XkK
-# VaG0ciC9PQMzd3g2tu8OftHr+vH1lufGkbOtg52qBqhAp+LQ89+gFcLegfcw07Xc
-# eW5fUkO491lyPi2kPWvJaNcoNcbMafQagd/IbRY7W5MIJnDK2T09BYsfu+yy950I
-# MqjlKhKHGNfJDssoSP5a9d5EtR6bIPzfk1QZtn/CIcJDpCgLsco4cQyH9ydnu7dK
-# FDgbE1ToHHze336Jx5DHC9URVN6nI0NGWN7rGItzEku7iChSp7EJojcJT69hLuvJ
-# BqhMH4mH5JDAnYIoQV69gJ15qv5OqBfEiv2VdUOfQZR0AFlNbMPUbKe+L9BzcAXe
-# yc6ld26PxuaSsO7QQEC73vBGtfQRrtOfLRtx+8oADQ48hC/VKWwVD6oYSWWqNAB5
-# 5a3thEJ2fyVmgKYWMQslcWjW+i0y2L1cZGCIjDAMnNmBDbWs0fqA15LyUJthXgbT
-# jtSkES8+X/cZ96RgFKyqdJp/uzbs3J/JiX4VCXLTetOFRxXDTFVIw+pDoeg6Op+d
-# 4bqM2Riz/hUx76lgfdml
+# MTIxNTA0MTM1NVowLwYJKoZIhvcNAQkEMSIEIDNEgbSM1Ym3Di1ohDzTsT2fdmh0
+# B81RuLYaH5YQlGpMMA0GCSqGSIb3DQEBAQUABIICADApl5EB1FUiR7+Jzbg8HNor
+# M66vSIP8P3+wdwMOxPYuFF+SzdboilRkcDKorDVmQi3DinEgNyGvW6DPA7PmO2tS
+# XvDUZUHIWJv6rs2vlCiAhdc8d3Na6ePfriFkB7k+ElZlemkBvA2ph61JWD58u0SV
+# UtonuGbVKAYxkB9rg9lPFEleza/xo5RxYSif4Niozkx7RPZyctvtj/KXM8ic4dsS
+# 6L+qlJyV/6OMmeq7f8at1881771ljC4sShl6mAaZfZA85LWjZBBS/FkzqCvQLl/Q
+# XfHkenT/kjn/IzlGvozRCy5fY2YxntKgFXVpN+WxggUlI2wsTkQqrbDul7QxYza0
+# SADxN7n58Q3qpQ1z+18uyPAsFcjJ+mnoZ6lQJ9UgKu67B8GepkIrNf1l5VGsugEY
+# afNdA+kF19s+5vDawUV/k5iQH3rhhqZGxRtNJFF8czwNifB4h43aCK/aL/CyLLXu
+# ZScdKf8RZ78RbZ7Y/LV/+xfWiio8heA87ZdN8RTB5GOvkT7nU1wsVe4hpfnFU9cn
+# 5745ftWw1u1MPMdXLy93z/l2d5JpU/9QLGAH5KxmNSny06j7bkiEIXLGRvaCf2TS
+# M8Ew/4DRVm6qSgcEz3xd7iNArGY3cWcyO8V7ZZA8ozm1RmPqm4OWtd/D6ctJUPH0
+# IWrs8rTL2wj4m9x6JlZj
 # SIG # End signature block

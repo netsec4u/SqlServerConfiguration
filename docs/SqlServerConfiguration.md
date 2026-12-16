@@ -1,11 +1,11 @@
 ---
 document type: module
-Help Version: 2.0.0.0
+Help Version: 2.2.0.0
 HelpInfoUri: https://netsec4u.github.io/Help/SqlServerConfiguration/
 Locale: en-US
 Module Guid: dc09a6b5-033c-457a-995a-ea12efd8eb80
 Module Name: SqlServerConfiguration
-ms.date: 05/08/2026
+ms.date: 12/05/2026
 PlatyPS schema version: 2024-05-01
 title: SqlServerConfiguration Module
 ---
@@ -37,6 +37,10 @@ Add startup parameter to SQL Server.
 ### [Connect-SmoWmiManagedComputer](Connect-SmoWmiManagedComputer.md)
 
 Connects to SMO WMI Managed Computer.
+
+### [Copy-DatabaseCertificate](Copy-DatabaseCertificate.md)
+
+Copies a database certificate.
 
 ### [Disable-SqlDatabaseMail](Disable-SqlDatabaseMail.md)
 
