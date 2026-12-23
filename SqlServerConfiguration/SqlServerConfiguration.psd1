@@ -4,7 +4,7 @@
 RootModule = 'SqlServerConfiguration.psm1'
 
 # Version number of this module.
-ModuleVersion = '1.3.1.0'
+ModuleVersion = '1.3.2.0'
 
 # Supported PSEditions
 CompatiblePSEditions = @('Core', 'Desktop')
@@ -74,11 +74,14 @@ FunctionsToExport = @(
 	'Add-SqlServerStartupParameter',
 	'Connect-SmoWmiManagedComputer',
 	'Copy-DatabaseCertificate',
+	'Disable-SqlAlwaysOnAvailabilityGroup',
 	'Disable-SqlDatabaseMail',
 	'Disable-SqlServerProtocol',
+	'Enable-SqlAlwaysOnAvailabilityGroup',
 	'Enable-SqlConnectionEncryption',
 	'Enable-SqlDatabaseMail',
 	'Enable-SqlServerProtocol',
+	'Get-SqlCEIP',
 	'Get-SqlDatabaseMailAccount',
 	'Get-SqlDatabaseMailConfiguration',
 	'Get-SqlDatabaseMailProfile',
@@ -95,6 +98,7 @@ FunctionsToExport = @(
 	'Remove-SqlDatabaseMailProfileAccount',
 	'Remove-SqlDatabaseMailProfilePrincipal',
 	'Remove-SqlServerStartupParameter',
+	'Set-SqlCEIP',
 	'Set-SqlDatabaseMailAccount',
 	'Set-SqlDatabaseMailConfiguration',
 	'Set-SqlDatabaseMailProfile',
@@ -145,9 +149,6 @@ PrivateData = @{
 		# ReleaseNotes of this module
 		ReleaseNotes = 'Release Notes
 		Future Development
-			* SQL Server Service Properties
-				* Enable AlwaysOn ($WmiManagedComputer.Services.IsHadrEnabled)
-				* Advanced Properties
 			* Ability to configure network protocols.
 		'
 
@@ -174,8 +175,8 @@ HelpInfoURI = 'https://netsec4u.github.io/Help/SqlServerConfiguration/'
 # SIG # Begin signature block
 # MIInywYJKoZIhvcNAQcCoIInvDCCJ7gCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCAq2qnVFQ76ZpNv
-# wc8l7xf2oXEhcuLJaoHJtFsuwV5dfaCCINswggWNMIIEdaADAgECAhAOmxiO+dAt
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCDVqAA2/GweqIJA
+# WJeS3w54e6aCxi3fZZoJJKxNqMBxyqCCINswggWNMIIEdaADAgECAhAOmxiO+dAt
 # 5+/bUOIIQBhaMA0GCSqGSIb3DQEBDAUAMGUxCzAJBgNVBAYTAlVTMRUwEwYDVQQK
 # EwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5jb20xJDAiBgNV
 # BAMTG0RpZ2lDZXJ0IEFzc3VyZWQgSUQgUm9vdCBDQTAeFw0yMjA4MDEwMDAwMDBa
@@ -355,34 +356,34 @@ HelpInfoURI = 'https://netsec4u.github.io/Help/SqlServerConfiguration/'
 # Uy5BLjEkMCIGA1UEAxMbQ2VydHVtIENvZGUgU2lnbmluZyAyMDIxIENBAhBDuzRB
 # nypScc4/rofK9qMeMA0GCWCGSAFlAwQCAQUAoIGEMBgGCisGAQQBgjcCAQwxCjAI
 # oAKAAKECgAAwGQYJKoZIhvcNAQkDMQwGCisGAQQBgjcCAQQwHAYKKwYBBAGCNwIB
-# CzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIEIP4bhEazvs4gCliSKyDj
-# uPdCntbpqNvSX+A0yBcwJa1IMA0GCSqGSIb3DQEBAQUABIICAI+aR8mkQMiDi/jg
-# D1TXY/UOTtggXNK4f2YvRV0T5rVXOWksmIWlzio8ujg2TGS4LwRM4SYWbAdp/foS
-# jEOf1QD16sCnQ68sQ9biAizLNsDmC7LIgEszQrobV6yhnfjrP5qbYUik0sn0ssIG
-# /dc9N3W21+wRkzeiTf7OINMD6Gfroq4dTJtumwsW4QJL3vwfSistSKfU/RQXzseF
-# 1o6hUu3/pnHGm5lcuiIOBG9AS0UXv85jPLeVqzhmaJPuSJKnxUaIgFq5AL6E7BMH
-# FUHNgPMEmEkTL856osC7iZxPqg9d77o7r+MCCo74h9fciaH03YlXrXaIOWh2FuFA
-# InIp0R36VKv4qMDw5ed3L7myyQly2GYW7EitDrA3eWZYVabPN3rEUnh0raCW/QN+
-# 5R5DVdXRZXmfIrKRYmCc/6RGshVM6kAk1TMhT41utGagC+1GtFyFpplVccohWh7h
-# 83wt53ro+oey7avA2QOFfgjHWNrq3rbieyieTHPcMQ0XiC3D4xZ6bw+HFHcZHozf
-# 6vwN9H5x/PN8pt30BC3zVYegPF5vH1TyATOt+wmpl0fwup4QF0Rx5bxfJW7vEGyG
-# I54x5Bnyk7w/g1f/erkXVtuyFM/RjiTbDzhYPqgkSvtdfs2IZtqO7FmQRuWsZZmM
-# f+yxCGogCZbFfWdxqkCaeJlSQZj1oYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMP
+# CzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIEIEsijCUIr/+g6IrhWHA9
+# FOhRwE0JAH+MV/WUiyhJDztzMA0GCSqGSIb3DQEBAQUABIICAALKrl1tcYo067yy
+# xUWIH88QYl5kGZnwOHTHdFmk81xOrvNei0qlcWVQ4LtxjZfuDwJXjanpqnEX028T
+# RO4Hjj7h3jKgHwltPHCcTeT+22vN5RUf9bg3NSySGLuFLBVX/PAK7LerKK9ymKXH
+# zaKEJ0A66vs93OKiqwl4SuOXt6bPy0jMNmT8eupCRlO23Ef34s6ex/w4p/kLZr8S
+# 7Lq+hJGGfT83Nv/dnde3d9xa0DHrjGAwQO2mBuMgbrj5nj2NfGq1VUP/kKJuZJff
+# YVv0uMyOW+hHXEGEaZKhocn5B2WuAeOb/KPAD7zOl3QkLumd3oGqkTBAX/pSFL3H
+# eaenDGidFJQnjTsaokjlaAciUztwnS7OZmB2qZRbRuBgGtjQRq4kV1vNEcsKZjVh
+# xkBM8jAwY06xGiloVXzM71I8gBkjHJJsPITcOkHFSxwFNXaZvN1m23jTqahPKLDi
+# mirQ2sx4OYN1mV0cq0x7xgSkNgKAB5v5myOjlh89UIwB99BLcWycYmsuLAFoKLBG
+# p4v0Tr3YxsgA/4QIpmPzc+RqHvFaBwlV/n/hwpNLCLW1hvkzT0jPAd5IzSgOA0w0
+# qq0Hb/XxkD9EZIPUuLx/2cdULcAOs1q6AvURBpBL+tZ9lorQSq5bbm9wH0P4uV3T
+# dsfkTZX4yzLP7DLNWdpLPNnhQdiQoYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMP
 # AgEBMH0waTELMAkGA1UEBhMCVVMxFzAVBgNVBAoTDkRpZ2lDZXJ0LCBJbmMuMUEw
 # PwYDVQQDEzhEaWdpQ2VydCBUcnVzdGVkIEc0IFRpbWVTdGFtcGluZyBSU0E0MDk2
 # IFNIQTI1NiAyMDI1IENBMQIQCE/cM09+RU7bww+P+ZIYNTANBglghkgBZQMEAgEF
 # AKBpMBgGCSqGSIb3DQEJAzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2
-# MTIxNTA0MTM1NFowLwYJKoZIhvcNAQkEMSIEIBJuM5ui5zoIa2oXl98z1aa6ExvW
-# J9j6rkspCf4wv7mCMA0GCSqGSIb3DQEBAQUABIICAK/VJCjTJDZuvA6Pw3PHc/9B
-# jgwBoKAEMBf/EIFY8z7/EpMiNnVyksQbkyYaxKeRCQP83EdcX57iZMgsZqopKLOO
-# G04v8egPma6Z+P1JdCUL/1yMUI7YqtsxpEUjfkddrsB4LJIDxCtOfdsv3AxcOAJ/
-# zy9RHE2A6Oy3mzSxBb3TJnPQ9cH3M9TQvLlInGiOZQU4AoM/ruRFlGTppJi+UGLf
-# Rz8CLP0HRLlTTPZ6DZKwJ+X02ixGb9ueeaUWQJeHhgw5CvsI3pZ4I6vtuqHWbKs5
-# IvAmeh12O3tABLw7JBIKd93u9qupNCPkgm/Vc1+3/bRk+UurR4NKx4yTGzz4tXuI
-# 0WZbK38ODIasD/QhxX4k3IgQXeLVVax18T/yMzMNkmM0Ry+uFH0GnkNhp4iuF397
-# UUTMLGLeIGJJszR9EhkJ3MDgjtSDxpYL21vXsHtkYje0hJIfiE1L7Y5CCe87VG3p
-# q9KP4JFDCQG6kAbyTs/NtrlRibLhnNIqy4AdqcG4GkMZMGFWAQka9SY8iCOcvbFu
-# E0V/TwXUSw722x8jJRFFwfcHtMxWifVluWbzMyaUDz74fOEcWcV1SZfVNqGjS6f7
-# w3kdkRAZ5SglomWHP8L6XG3z9xkzlN1ay0c0+Zy36DZJdjL0RUdXn8MPwsbas0j5
-# B66sKAmhJloZDTSA/lMP
+# MTIyMzAyMzczNlowLwYJKoZIhvcNAQkEMSIEIFYzLApf7UaXLMfZ8lXJOD/8q3bp
+# RPowxIGuQKq0F1NeMA0GCSqGSIb3DQEBAQUABIICADBxu0vonlNu8SjiNdLgzc5v
+# hBxif5pxEEI3Kv66BZU4jduU5KyiSZazCxxhk2ZfsHHkjTBRVJwgqS+HBVKNHGnO
+# q6LkemuVw+zezfiJ84hUs7wIHxMq7jyg9HWUqnk8S2sfSVU2qgqko/F2K3mHmbX3
+# VbfkNUDkFy3/lif9CJZi+Nn3BAJEA/sn0pa00qucUrFxB8F+99wxlFQ4DGoSMRS9
+# 5h4qPS3TorJmkLI1h7GT79/feZr6GqRaLZNjL3E+5RJ4lUh4nowDJ9tjrsBrdvLp
+# YxPWwlTsSRHPZILvw2aRSk/Sq/12RLmEQE4zOnVB5xlu2vvBpaBvm24GSDXakydw
+# IOkdt3cBc6KKJR94fQwiLsY3RAxSf+lVZuv0uRFrQxCKOeKWtCfZlFY1xPlKqGt4
+# 8kQiKX3VLysHW6DA3no0C+a26AvXe/z+8xMsDCqht63aOAoHtFqON0vCZoiAoCWg
+# eoZzVQ8YD7NLOdSd4C0e0CDIYU/BOaDGb6bElmfSWFQOOJXoEdVq0Y21QE50Wras
+# +bq0azBWZaNQoFjaEKD21c0QeE1PdbVf2BkZrvUl8ZhjxkSvnPmVh8vsMCoPJVey
+# xelyBKQho2TAECyD7qQ+2AIPa9S6TOHI2ZwxLyVRlWCGb18Ex0aeLkZw7xEq5K/O
+# ejiO2dPzbNUKcjbRel5N
 # SIG # End signature block

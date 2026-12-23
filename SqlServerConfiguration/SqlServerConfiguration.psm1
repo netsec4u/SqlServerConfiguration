@@ -1,5 +1,3 @@
-#Requires -RunAsAdministrator
-
 Set-StrictMode -Version Latest
 
 #Region Global Configuration
@@ -50,6 +48,64 @@ enum SMTPAuthenticationType {
 }
 #EndRegion
 
+#Region Classes
+class TransformPath : System.Management.Automation.ArgumentTransformationAttribute {
+	[object]Transform([System.Management.Automation.EngineIntrinsics]$EngineIntrinsics, [object]$InputData) {
+		if ([System.IO.Path]::IsPathRooted($InputData)) {
+			return $InputData
+		} else {
+			return [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($PWD.Path, $InputData))
+		}
+
+		throw [System.InvalidOperationException]::New('Unexpected error.')
+	}
+}
+
+class ValidatePathIsValid : System.Management.Automation.ValidateArgumentsAttribute {
+	[void]Validate([object]$Path, [System.Management.Automation.EngineIntrinsics]$EngineIntrinsics) {
+		if([string]::IsNullOrWhiteSpace($Path)) {
+			throw [System.ArgumentNullException]::New()
+		}
+
+		if ($Path -is [System.IO.DirectoryInfo]) {
+			if (-not $(Test-Path -LiteralPath $Path.Parent -PathType Container)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.ArgumentException]::New("Cannot find path '$Path.Directory' because it does not exist."),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidArgument,
+					$Path
+				)
+			} elseif (-not $(Test-Path -LiteralPath $Path -PathType Container -IsValid)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.ArgumentException]::New("The path '$Path.Name' is not valid."),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidArgument,
+					$Path
+				)
+			}
+		}
+
+		if ($Path -is [System.IO.FileInfo]) {
+			if (-not $(Test-Path -LiteralPath $Path.Directory -PathType Container)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.ArgumentException]::New("Cannot find path '$Path.Directory' because it does not exist."),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidArgument,
+					$Path
+				)
+			} elseif (-not $(Test-Path -LiteralPath $Path -PathType Leaf -IsValid)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.ArgumentException]::New("The path '$Path.Name' is not valid."),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidArgument,
+					$Path
+				)
+			}
+		}
+	}
+}
+#EndRegion
+
 #Region Type Definitions
 $TypeDefinition = @'
 using System;
@@ -57,6 +113,13 @@ using System.IO;
 
 namespace SqlServerConfiguration
 {
+	public class SqlCEIP
+	{
+		public bool CustomerFeedbackReporting;
+		public bool ErrorReporting;
+		public string ErrorDumpDirectory;
+	}
+
 	public class SqlDatabaseMailConfiguration
 	{
 		public string Name;
@@ -928,6 +991,53 @@ function Restart-RemoteService {
 	}
 }
 
+function Test-RunAsAdministrator {
+	<#
+	.SYNOPSIS
+	Test for current windows identity running as administrator.
+	.DESCRIPTION
+	Test for current windows identity running as administrator.
+	.EXAMPLE
+	Test-RunAsAdministrator
+	.NOTES
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $false,
+		ConfirmImpact = 'Low'
+	)]
+
+	[OutputType([System.Boolean])]
+
+	param ()
+
+	begin {
+		if ($PSVersionTable.PSEdition -eq 'Core') {
+			if ($PSVersionTable.Platform -ne 'Win32NT') {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[Exception]::New('Platform not supported.'),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidOperation,
+					$FileGroupName
+				)
+			}
+		}
+	}
+
+	process {
+		$WindowsIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+		$WindowsPrincipal = [Security.Principal.WindowsPrincipal]::New($WindowsIdentity)
+
+		$WindowsPrincipal.IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
+	}
+
+	end {
+	}
+}
+
 function Test-SQLCertificateRequirement {
 	<#
 	.SYNOPSIS
@@ -1520,6 +1630,15 @@ function Add-SqlServerStartupParameter {
 		$ServerInstanceParameterSets = @('ServerInstance')
 
 		try {
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				$SmoServerParameters = @{
 					'ServerInstance' = $ServerInstance
@@ -1908,6 +2027,134 @@ function Copy-DatabaseCertificate {
 	}
 }
 
+function Disable-SqlAlwaysOnAvailabilityGroup {
+	<#
+	.EXTERNALHELP
+	SqlServerConfiguration-Help.xml
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $true,
+		ConfirmImpact = 'High',
+		DefaultParameterSetName = 'ServerInstance'
+	)]
+
+	[OutputType([void])]
+
+	PARAM (
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'ServerInstance'
+		)]
+		[ValidateLength(1,128)]
+		[string]$ServerInstance,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SmoServerObject'
+		)]
+		[Microsoft.SqlServer.Management.Smo.Server]$SmoServerObject,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[switch]$ServiceRestart
+	)
+
+	begin {
+		try {
+			$ServerInstanceParameterSets = @('ServerInstance')
+
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				$SmoServerParameters = @{
+					'ServerInstance' = $ServerInstance
+					'DatabaseName' = 'master'
+				}
+
+				$SmoServerObject = Connect-SmoServer @SmoServerParameters
+			}
+
+			if ($ServiceRestart) {
+				if ($SmoServerObject.NetName -ne [System.Net.Dns]::GetHostName()) {
+					New-PSSession -ComputerName $SmoServerObject.Information.FullyQualifiedNetName
+				}
+			}
+		}
+		catch {
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				if (Test-Path -Path Variable:\SmoServerObject) {
+					if ($SmoServerObject -is [Microsoft.SqlServer.Management.Smo.Server]) {
+						Disconnect-SmoServer -SmoServerObject $SmoServerObject
+					}
+				}
+			}
+
+			if (Test-Path -Path Variable:\PSSession) {
+				if ($PSSession -is [System.Management.Automation.Runspaces.PSSession]) {
+					Remove-PSSession -Session $PSSession
+				}
+			}
+
+			throw $_
+		}
+	}
+
+	process {
+		try {
+			$SqlServerService = Get-SqlServerService -SmoServerObject $SmoServerObject -ServiceName $SmoServerObject.ServiceName
+
+			if ($PSCmdlet.ShouldProcess($SmoServerObject.ServiceName, 'Disable SQL Server AlwaysOn Availability Group')) {
+				$SqlServerService.ChangeHadrServiceSetting($false)
+			}
+
+			if ($ServiceRestart) {
+				if ($PSCmdlet.ShouldProcess($SmoServerObject.ServiceName, 'Restart SQL Server Service')) {
+					if ($SmoServerObject.NetName -eq [System.Net.Dns]::GetHostName()) {
+						Restart-Service -Name $SmoServerObject.ServiceName -Force
+					} else {
+						Restart-RemoteService -PSSession $PSSession -ServiceName $SmoServerObject.ServiceName
+					}
+				}
+			} else {
+				Write-Warning "The Service $($SmoServerObject.ServiceName) must be restarted for the change to take effect."
+			}
+		}
+		catch {
+			throw $_
+		}
+		finally {
+			if (Test-Path -Path Variable:\PSSession) {
+				Remove-PSSession -Session $PSSession
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				Disconnect-SmoServer -SmoServerObject $SmoServerObject
+			}
+		}
+	}
+
+	end {
+	}
+}
+
 function Disable-SqlDatabaseMail {
 	<#
 	.EXTERNALHELP
@@ -2048,6 +2295,15 @@ function Disable-SqlServerProtocol {
 		try {
 			$ServerInstanceParameterSets = @('ServerInstance')
 
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				$SmoServerParameters = @{
 					'ServerInstance' = $ServerInstance
@@ -2089,6 +2345,134 @@ function Disable-SqlServerProtocol {
 			if ($PSCmdlet.ShouldProcess($SqlInstanceName, 'Disable SQL Server Protocol')) {
 				$ServerProtocol.IsEnabled = $false
 				$ServerProtocol.Alter()
+			}
+
+			if ($ServiceRestart) {
+				if ($PSCmdlet.ShouldProcess($SmoServerObject.ServiceName, 'Restart SQL Server Service')) {
+					if ($SmoServerObject.NetName -eq [System.Net.Dns]::GetHostName()) {
+						Restart-Service -Name $SmoServerObject.ServiceName -Force
+					} else {
+						Restart-RemoteService -PSSession $PSSession -ServiceName $SmoServerObject.ServiceName
+					}
+				}
+			} else {
+				Write-Warning "The Service $($SmoServerObject.ServiceName) must be restarted for the change to take effect."
+			}
+		}
+		catch {
+			throw $_
+		}
+		finally {
+			if (Test-Path -Path Variable:\PSSession) {
+				Remove-PSSession -Session $PSSession
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				Disconnect-SmoServer -SmoServerObject $SmoServerObject
+			}
+		}
+	}
+
+	end {
+	}
+}
+
+function Enable-SqlAlwaysOnAvailabilityGroup {
+	<#
+	.EXTERNALHELP
+	SqlServerConfiguration-Help.xml
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $true,
+		ConfirmImpact = 'High',
+		DefaultParameterSetName = 'ServerInstance'
+	)]
+
+	[OutputType([void])]
+
+	PARAM (
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'ServerInstance'
+		)]
+		[ValidateLength(1,128)]
+		[string]$ServerInstance,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SmoServerObject'
+		)]
+		[Microsoft.SqlServer.Management.Smo.Server]$SmoServerObject,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[switch]$ServiceRestart
+	)
+
+	begin {
+		try {
+			$ServerInstanceParameterSets = @('ServerInstance')
+
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				$SmoServerParameters = @{
+					'ServerInstance' = $ServerInstance
+					'DatabaseName' = 'master'
+				}
+
+				$SmoServerObject = Connect-SmoServer @SmoServerParameters
+			}
+
+			if ($ServiceRestart) {
+				if ($SmoServerObject.NetName -ne [System.Net.Dns]::GetHostName()) {
+					New-PSSession -ComputerName $SmoServerObject.Information.FullyQualifiedNetName
+				}
+			}
+		}
+		catch {
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				if (Test-Path -Path Variable:\SmoServerObject) {
+					if ($SmoServerObject -is [Microsoft.SqlServer.Management.Smo.Server]) {
+						Disconnect-SmoServer -SmoServerObject $SmoServerObject
+					}
+				}
+			}
+
+			if (Test-Path -Path Variable:\PSSession) {
+				if ($PSSession -is [System.Management.Automation.Runspaces.PSSession]) {
+					Remove-PSSession -Session $PSSession
+				}
+			}
+
+			throw $_
+		}
+	}
+
+	process {
+		try {
+			$SqlServerService = Get-SqlServerService -SmoServerObject $SmoServerObject -ServiceName $SmoServerObject.ServiceName
+
+			if ($PSCmdlet.ShouldProcess($SmoServerObject.ServiceName, 'Enable SQL Server AlwaysOn Availability Group')) {
+				$SqlServerService.ChangeHadrServiceSetting($true)
 			}
 
 			if ($ServiceRestart) {
@@ -2182,6 +2566,15 @@ function Enable-SqlConnectionEncryption {
 	begin {
 		try {
 			$ServerInstanceParameterSets = @('ServerInstance')
+
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
 
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				$SmoServerParameters = @{
@@ -2507,6 +2900,15 @@ function Enable-SqlServerProtocol {
 		try {
 			$ServerInstanceParameterSets = @('ServerInstance')
 
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				$SmoServerParameters = @{
 					'ServerInstance' = $ServerInstance
@@ -2561,6 +2963,101 @@ function Enable-SqlServerProtocol {
 			} else {
 				Write-Warning "The Service $($SmoServerObject.ServiceName) must be restarted for the change to take effect."
 			}
+		}
+		catch {
+			throw $_
+		}
+		finally {
+			if (Test-Path -Path Variable:\PSSession) {
+				Remove-PSSession -Session $PSSession
+			}
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				Disconnect-SmoServer -SmoServerObject $SmoServerObject
+			}
+		}
+	}
+
+	end {
+	}
+}
+
+function Get-SqlCEIP {
+	<#
+	.EXTERNALHELP
+	SqlServerConfiguration-Help.xml
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $false,
+		ConfirmImpact = 'Low',
+		DefaultParameterSetName = 'ServerInstance'
+	)]
+
+	[OutputType([SqlServerConfiguration.SqlCEIP])]
+
+	PARAM (
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'ServerInstance'
+		)]
+		[ValidateLength(1,128)]
+		[string]$ServerInstance,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SmoServerObject'
+		)]
+		[Microsoft.SqlServer.Management.Smo.Server]$SmoServerObject
+	)
+
+	begin {
+		try {
+			$ServerInstanceParameterSets = @('ServerInstance')
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				$SmoServerParameters = @{
+					'ServerInstance' = $ServerInstance
+					'DatabaseName' = 'master'
+				}
+
+				$SmoServerObject = Connect-SmoServer @SmoServerParameters
+			}
+
+			$SmoWmiManagedComputer = Connect-SmoWmiManagedComputer -ComputerName $SmoServerObject.Information.FullyQualifiedNetName
+		}
+		catch {
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				if (Test-Path -Path Variable:\SmoServerObject) {
+					if ($SmoServerObject -is [Microsoft.SqlServer.Management.Smo.Server]) {
+						Disconnect-SmoServer -SmoServerObject $SmoServerObject
+					}
+				}
+			}
+
+			throw $_
+		}
+	}
+
+	process {
+		try {
+			$Service = $SmoWmiManagedComputer.Services[$SmoServerObject.ServiceName]
+			$AdvancedProperties = $Service.AdvancedProperties
+
+			$SqlCEIP = [SqlServerConfiguration.CEIP]::New()
+
+			$SqlCEIP.CustomerFeedbackReporting = $AdvancedProperties['SQMREPORTING'].Value
+			$SqlCEIP.ErrorReporting = $AdvancedProperties['ERRORREPORTING'].Value
+			$SqlCEIP.ErrorDumpDirectory = $AdvancedProperties['DUMPDIR'].Value
+
+			$SqlCEIP
 		}
 		catch {
 			throw $_
@@ -3580,6 +4077,15 @@ function Get-SqlServerStartupParameter {
 		try {
 			$ServerInstanceParameterSets = @('ServerInstance')
 
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				$SmoServerParameters = @{
 					'ServerInstance' = $ServerInstance
@@ -4184,6 +4690,15 @@ function Remove-SqlServerStartupParameter {
 
 	begin {
 		try {
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($Name -eq 'TraceFlag') {
 				if (-not $PSBoundParameters.ContainsKey('Value')) {
 					throw [System.Management.Automation.ErrorRecord]::New(
@@ -4283,6 +4798,191 @@ function Remove-SqlServerStartupParameter {
 			throw $_
 		}
 		finally {
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				Disconnect-SmoServer -SmoServerObject $SmoServerObject
+			}
+		}
+	}
+
+	end {
+	}
+}
+
+function Set-SqlCEIP {
+	<#
+	.EXTERNALHELP
+	SqlServerConfiguration-Help.xml
+	#>
+
+	[System.Diagnostics.DebuggerStepThrough()]
+
+	[CmdletBinding(
+		PositionalBinding = $false,
+		SupportsShouldProcess = $true,
+		ConfirmImpact = 'High',
+		DefaultParameterSetName = 'ServerInstance'
+	)]
+
+	[OutputType([void])]
+
+	PARAM (
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'ServerInstance'
+		)]
+		[ValidateLength(1,128)]
+		[string]$ServerInstance,
+
+		[Parameter(
+			Mandatory = $true,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false,
+			ParameterSetName = 'SmoServerObject'
+		)]
+		[Microsoft.SqlServer.Management.Smo.Server]$SmoServerObject,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[bool]$CustomerFeedbackReporting,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[bool]$ErrorReporting,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[ValidatePathIsValid()]
+		[System.IO.DirectoryInfo][TransformPath()]$ErrorDumpDirectory,
+
+		[Parameter(
+			Mandatory = $false,
+			ValueFromPipeline = $false,
+			ValueFromPipelineByPropertyName = $false
+		)]
+		[switch]$ServiceRestart
+	)
+
+	begin {
+		try {
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
+			$HasParameterToChange = $false
+
+			foreach ($Key in $PSBoundParameters.Keys) {
+				if ($Key -in @('CustomerFeedbackReporting', 'ErrorReporting', 'ErrorDumpDirectory')) {
+					$HasParameterToChange = $true
+
+					break
+				}
+			}
+
+			if (-not $HasParameterToChange) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[Exception]::New('Required parameters not supplied.'),
+					'1',
+					[System.Management.Automation.ErrorCategory]::InvalidArgument,
+					$PSBoundParameters.Keys
+				)
+			}
+
+			$ServerInstanceParameterSets = @('ServerInstance')
+
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				$SmoServerParameters = @{
+					'ServerInstance' = $ServerInstance
+					'DatabaseName' = 'master'
+				}
+
+				$SmoServerObject = Connect-SmoServer @SmoServerParameters
+			}
+
+			$SmoWmiManagedComputer = Connect-SmoWmiManagedComputer -ComputerName $SmoServerObject.Information.FullyQualifiedNetName
+
+			if ($ServiceRestart) {
+				if ($SmoServerObject.NetName -ne [System.Net.Dns]::GetHostName()) {
+					New-PSSession -ComputerName $SmoServerObject.Information.FullyQualifiedNetName
+				}
+			}
+		}
+		catch {
+			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
+				if (Test-Path -Path Variable:\SmoServerObject) {
+					if ($SmoServerObject -is [Microsoft.SqlServer.Management.Smo.Server]) {
+						Disconnect-SmoServer -SmoServerObject $SmoServerObject
+					}
+				}
+			}
+
+			if (Test-Path -Path Variable:\PSSession) {
+				if ($PSSession -is [System.Management.Automation.Runspaces.PSSession]) {
+					Remove-PSSession -Session $PSSession
+				}
+			}
+
+			throw $_
+		}
+	}
+
+	process {
+		try {
+			$Service = $SmoWmiManagedComputer.Services[$SmoServerObject.ServiceName]
+
+			$AdvancedProperties = $Service.AdvancedProperties
+
+			if ($PSBoundParameters.ContainsKey('CustomerFeedbackReporting')) {
+				$AdvancedProperties['SQMREPORTING'].Value = $CustomerFeedbackReporting
+			}
+
+			if ($PSBoundParameters.ContainsKey('ErrorReporting')) {
+				$AdvancedProperties['ERRORREPORTING'].Value = $ErrorReporting
+			}
+
+			if ($PSBoundParameters.ContainsKey('ErrorDumpDirectory')) {
+				$AdvancedProperties['DUMPDIR'].Value = $ErrorDumpDirectory
+			}
+
+			if ($PSCmdlet.ShouldProcess($SmoServerObject.ServiceName, 'Set SQL Server CEIP Settings')) {
+				$Service.Alter()
+			}
+
+			if ($ServiceRestart) {
+				if ($PSCmdlet.ShouldProcess($SmoServerObject.NetName, 'Restart Service')) {
+					if ($SqlInstanceName -in @('localhost', [System.Net.Dns]::GetHostName(), [System.Net.Dns]::GetHostEntry([System.Net.Dns]::GetHostName()).HostName)) {
+						Restart-Service -Name $SmoServerObject.ServiceName -Force
+					} else {
+						Restart-RemoteService -PSSession $PSSession -ServiceName $SmoServerObject.ServiceName
+					}
+				}
+			} else {
+				Write-Warning "The Service $($SmoServerObject.ServiceName) must be restarted for the change to take effect."
+			}
+		}
+		catch {
+			throw $_
+		}
+		finally {
+			if (Test-Path -Path Variable:PSSession) {
+				Remove-PSSession -Session $PSSession
+			}
+
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				Disconnect-SmoServer -SmoServerObject $SmoServerObject
 			}
@@ -4807,6 +5507,15 @@ function Set-SqlFilestreamSetting {
 		try {
 			$ServerInstanceParameterSets = @('ServerInstance')
 
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($PSCmdlet.ParameterSetName -in $ServerInstanceParameterSets) {
 				$SmoServerParameters = @{
 					'ServerInstance' = $ServerInstance
@@ -4960,7 +5669,7 @@ function Set-SqlProtocolProperty {
 			ValueFromPipeline = $false,
 			ValueFromPipelineByPropertyName = $false
 		)]
-		$CertificateThumbprint,
+		[string]$CertificateThumbprint,
 
 		[Parameter(
 			Mandatory = $false,
@@ -5000,6 +5709,15 @@ function Set-SqlProtocolProperty {
 
 	begin {
 		try {
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			$HasParameterToChange = $false
 
 			foreach ($Key in $PSBoundParameters.Keys) {
@@ -5265,6 +5983,15 @@ function Set-SqlServerStartupParameter {
 
 	begin {
 		try {
+			if (-not $(Test-RunAsAdministrator)) {
+				throw [System.Management.Automation.ErrorRecord]::New(
+					[System.UnauthorizedAccessException]::new("The '$($MyInvocation.MyCommand.Name)' function requires an elevated PowerShell session (Run as Administrator)."),
+					'ElevationRequired',
+					[System.Management.Automation.ErrorCategory]::PermissionDenied,
+					$null
+				)
+			}
+
 			if ($Name -eq 'TraceFlag') {
 				if (-not $PSBoundParameters.ContainsKey('Value')) {
 					throw [System.Management.Automation.ErrorRecord]::New(
@@ -5450,11 +6177,12 @@ function Connect-SmoWmiManagedComputer {
 }
 #EndRegion
 
+
 # SIG # Begin signature block
 # MIInywYJKoZIhvcNAQcCoIInvDCCJ7gCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCC804HJ+J9jwba8
-# 0ZPEvkVCunwX1Cuq5WD5EA0WeDjeBqCCINswggWNMIIEdaADAgECAhAOmxiO+dAt
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCBER2ElzOq1n9tu
+# 83haMSQUQiW7Vqr4PPDJWmM4hkzPlqCCINswggWNMIIEdaADAgECAhAOmxiO+dAt
 # 5+/bUOIIQBhaMA0GCSqGSIb3DQEBDAUAMGUxCzAJBgNVBAYTAlVTMRUwEwYDVQQK
 # EwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5jb20xJDAiBgNV
 # BAMTG0RpZ2lDZXJ0IEFzc3VyZWQgSUQgUm9vdCBDQTAeFw0yMjA4MDEwMDAwMDBa
@@ -5634,34 +6362,34 @@ function Connect-SmoWmiManagedComputer {
 # Uy5BLjEkMCIGA1UEAxMbQ2VydHVtIENvZGUgU2lnbmluZyAyMDIxIENBAhBDuzRB
 # nypScc4/rofK9qMeMA0GCWCGSAFlAwQCAQUAoIGEMBgGCisGAQQBgjcCAQwxCjAI
 # oAKAAKECgAAwGQYJKoZIhvcNAQkDMQwGCisGAQQBgjcCAQQwHAYKKwYBBAGCNwIB
-# CzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIEIOzFFV5bzSsHKlgptnDu
-# W/uCsi3MZb2EKnrlvgZwmgC2MA0GCSqGSIb3DQEBAQUABIICAEAORGmMye+sMlQ5
-# s22sRKL0zGbeKaPr+ZKaSpjhwoOOugBtWtzxJFkaVB9YBKuQEHF7AKI8uX4/qBqr
-# Ii4LxfeFI1WmJ12pf5Ph4ZQ1D/aH0YT+QKLeU7k3u6Qp//OVHWvtux1FVLn4sSgZ
-# pOLmLfiaUASIb8HTlrqqUBluymKekjJUf603sUhJX7WTsoL7jOhC4eQmqRK44Jmw
-# iJFTas+R/eh8qGRw161ioGMllsnuNLFuzZZUE+5QxDYxzzlSkvvPha6w3WbACLLp
-# j+dSIPPO7WKkrcMnQALXL3YYIiAUHm0u8wMvjzdsYVlHOL7a0i2n7nSWz6BQTHzY
-# 1LWUjwnrzWtNQJnxGFhuCsmO9huVkCHZ3uHgDIR/X+sJayRzltrEvoLd3QOWCVze
-# XyKVtOBeIU64BxDY60bKhpNAxgyQtfLT30rDnMjRQI4cC9QmOa/T8nMrzYCqKxUi
-# lDyuv37YlYO5s/TsmJnt4zaDE8t1u6AFpRa2RrUzVkVF/Y3A2cAGA4KxRm5pNzG5
-# eMJ6HhVeBYknBwa3yJb2NHkV9DtLE7AW4Meh2aWQn3fOy9NMWMco8jK8SNch+Oi7
-# 3DGxXu+cc3460M/DLaQ5NH53KXLkhwRN8ssOMZczaC5u8s2tCxMhl6MkHdyQTzOy
-# 23SMXIlPTWJh1FUAOX982x8QQiS8oYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMP
+# CzEOMAwGCisGAQQBgjcCARUwLwYJKoZIhvcNAQkEMSIEIIBjPQ4JtJnHQUUIHEOm
+# EZVf2CHENcP1rKRcAsJ2T0rBMA0GCSqGSIb3DQEBAQUABIICAEIl21Loxd9kEWym
+# nrGrg85temalxgeDhsUo7TuowHSh5C8QAKEtiLMydDY4d6TsUs56cID8NdeZ5vyO
+# jzseT5xjCoFv515RUh0JbvQbd7ssbVxEM7pnOYzV+BaixJg3sVUySjXqELVTKZ9I
+# mGs1hsRyO83/L9rfjH0QqFNkxb7Vg78i2vWf/Bkw7cpbLflLwpOoX+yQDtlRSnfG
+# ecLoE0kIK9HGa9BhP0dEnSBnmcSnqcaVvYNjg04AwKumXLj1T1uHxSlOgTfpotyb
+# +okKu7vi/0fqDdZobmMP/gNBudlBC8c1gsaWOBgJ9tv3tn04Ky5Xfbz/xXN4oXoe
+# JHwP2OoqMX7ZifoN4N3Lm3xwKSoCBJHBL96hmyNt5yUb0giS6XBf1ePVv4kxuYL2
+# xpdTN7aPpBAzj6BnRMpNClM45OqwKb3/FKl0dIeDO8PPhBdkJHNGYrZbtxJB6hqz
+# +OVdpgsf7pmGaeGCCmzS+hM3d86MrgWk9JO6MlU7/lyOS0tjyod+ab4/6EhZV9jM
+# VmKZfm32otE4X2eIlmil9WsJAdkXIpbOUitZceq9qihBlxK2LFXUtlo551aapwOx
+# eqioY1t8pkRwFxr1EywiAn/7lVJrQflWqd6q8CyybyWwjMjiCS8bC69HHeUC+2Je
+# FQQ0h1IKY3oypFr65vEI0PpihGu9oYIDJjCCAyIGCSqGSIb3DQEJBjGCAxMwggMP
 # AgEBMH0waTELMAkGA1UEBhMCVVMxFzAVBgNVBAoTDkRpZ2lDZXJ0LCBJbmMuMUEw
 # PwYDVQQDEzhEaWdpQ2VydCBUcnVzdGVkIEc0IFRpbWVTdGFtcGluZyBSU0E0MDk2
 # IFNIQTI1NiAyMDI1IENBMQIQCE/cM09+RU7bww+P+ZIYNTANBglghkgBZQMEAgEF
 # AKBpMBgGCSqGSIb3DQEJAzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2
-# MTIxNTA0MTM1NVowLwYJKoZIhvcNAQkEMSIEIDNEgbSM1Ym3Di1ohDzTsT2fdmh0
-# B81RuLYaH5YQlGpMMA0GCSqGSIb3DQEBAQUABIICADApl5EB1FUiR7+Jzbg8HNor
-# M66vSIP8P3+wdwMOxPYuFF+SzdboilRkcDKorDVmQi3DinEgNyGvW6DPA7PmO2tS
-# XvDUZUHIWJv6rs2vlCiAhdc8d3Na6ePfriFkB7k+ElZlemkBvA2ph61JWD58u0SV
-# UtonuGbVKAYxkB9rg9lPFEleza/xo5RxYSif4Niozkx7RPZyctvtj/KXM8ic4dsS
-# 6L+qlJyV/6OMmeq7f8at1881771ljC4sShl6mAaZfZA85LWjZBBS/FkzqCvQLl/Q
-# XfHkenT/kjn/IzlGvozRCy5fY2YxntKgFXVpN+WxggUlI2wsTkQqrbDul7QxYza0
-# SADxN7n58Q3qpQ1z+18uyPAsFcjJ+mnoZ6lQJ9UgKu67B8GepkIrNf1l5VGsugEY
-# afNdA+kF19s+5vDawUV/k5iQH3rhhqZGxRtNJFF8czwNifB4h43aCK/aL/CyLLXu
-# ZScdKf8RZ78RbZ7Y/LV/+xfWiio8heA87ZdN8RTB5GOvkT7nU1wsVe4hpfnFU9cn
-# 5745ftWw1u1MPMdXLy93z/l2d5JpU/9QLGAH5KxmNSny06j7bkiEIXLGRvaCf2TS
-# M8Ew/4DRVm6qSgcEz3xd7iNArGY3cWcyO8V7ZZA8ozm1RmPqm4OWtd/D6ctJUPH0
-# IWrs8rTL2wj4m9x6JlZj
+# MTIyMzAyMzczN1owLwYJKoZIhvcNAQkEMSIEIAuQyggB3P9mEsuiSh05LpikBhzD
+# VimZ2aUNjnhG7wQ1MA0GCSqGSIb3DQEBAQUABIICADm/djeqBRsISj8pe5CEZwzS
+# CgUJkF9lsanJg4NrwKBXFiYqsy/ptU28gpEBRTAnV+CB0N44c3xymKf41RCw2F2K
+# MmDUePl5DkbZa9YP+x3xbeBArE9qCVqrg/D1VjM3L9flM6cT127grg+WajQNTdjK
+# 29nN/KloInpwViuJ/WSxguraFmR3ZuF4t8/xujElt5bpm27XaL3P2D/uottDYDJK
+# 7DrX+e/WI/aFzOsjmm4arfCLEyhvrkLOaCQNxXFgQf9AZRJtjMsUmlJCetUt8YwG
+# C52mvo1rlAW7kPZyyAivhvjvKWUlQUnGh1iGa9qobWAfqfFGFcclnWtHH9gkcCyG
+# Db681UDGfkDDD5FJ3wc7/tW23DcYpFx0ZVOwOtkuEtgrX9Ncd0l2cyn8RfAfXhux
+# JJMsGsWdEPkmZE5RBAKP93tQ1WVpu7J6/unI0N0QENxVPWPrrZjZD20dhWE7/rCG
+# Uue1pN5+U38j2Rd+vab2cb96MDr9tTIZLfmrw2Po7/yX4dv9LdM0fWAoCN/s21Wp
+# zpcmOkmnnDeqnicE+FOGUTsEJkOUPTb19TcZXpcbeq5GOx8dhDWigJ5ctQ+dm0G2
+# 8IBESfdO2uElS0Hgk3i+Uo+KPl2OG8g7G99iYJFcJUFX702o5nwnFCdVhmrDkc2B
+# tq9bGh5Pgh17GJUGLkx+
 # SIG # End signature block

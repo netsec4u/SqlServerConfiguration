@@ -1,6 +1,6 @@
 ---
 document type: module
-Help Version: 2.2.0.0
+Help Version: 2.2.1.0
 HelpInfoUri: https://netsec4u.github.io/Help/SqlServerConfiguration/
 Locale: en-US
 Module Guid: dc09a6b5-033c-457a-995a-ea12efd8eb80
@@ -42,6 +42,10 @@ Connects to SMO WMI Managed Computer.
 
 Copies a database certificate.
 
+### [Disable-SqlAlwaysOnAvailabilityGroup](Disable-SqlAlwaysOnAvailabilityGroup.md)
+
+Disables the Always On availability group on a SQL Server instance.
+
 ### [Disable-SqlDatabaseMail](Disable-SqlDatabaseMail.md)
 
 Disables Database Mail.
@@ -49,6 +53,10 @@ Disables Database Mail.
 ### [Disable-SqlServerProtocol](Disable-SqlServerProtocol.md)
 
 Disables SQL Server protocol.
+
+### [Enable-SqlAlwaysOnAvailabilityGroup](Enable-SqlAlwaysOnAvailabilityGroup.md)
+
+Enables the Always On availability group on a SQL Server instance.
 
 ### [Enable-SqlConnectionEncryption](Enable-SqlConnectionEncryption.md)
 
@@ -61,6 +69,10 @@ Enables Database Mail on a SQL Server instance.
 ### [Enable-SqlServerProtocol](Enable-SqlServerProtocol.md)
 
 Enables SQL Server protocol.
+
+### [Get-SqlCEIP](Get-SqlCEIP.md)
+
+Get the SQL Server Customer Experience Improvement Program (CEIP) settings for a specified SQL Server instance.
 
 ### [Get-SqlDatabaseMailAccount](Get-SqlDatabaseMailAccount.md)
 
@@ -125,6 +137,10 @@ Removes a principal from a SQL Database Mail Profile.
 ### [Remove-SqlServerStartupParameter](Remove-SqlServerStartupParameter.md)
 
 Removes SQL Server startup parameter.
+
+### [Set-SqlCEIP](Set-SqlCEIP.md)
+
+Sets the SQL Server Customer Experience Improvement Program (CEIP) settings for a specified SQL Server instance.
 
 ### [Set-SqlDatabaseMailAccount](Set-SqlDatabaseMailAccount.md)
 
